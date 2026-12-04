@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import os
 import re
 import threading
 from collections.abc import Callable, Generator
@@ -480,9 +481,10 @@ def test_every_response_carries_the_security_headers(
     ]
 
     for response in responses:
-        for name, value in SECURITY_HEADERS.items():
+        for name, value in app_module.security_headers().items():
             assert response.headers[name] == value
-    assert "frame-ancestors 'none'" in SECURITY_HEADERS["Content-Security-Policy"]
+        assert "frame-ancestors 'none'" in response.headers["Content-Security-Policy"]
+    assert SECURITY_HEADERS.items() <= app_module.security_headers().items()
 
 
 def test_only_the_built_pages_inline_scripts_are_allowed(tmp_path: Path) -> None:
@@ -504,7 +506,28 @@ def test_only_the_built_pages_inline_scripts_are_allowed(tmp_path: Path) -> None
     # Each inline script once, the external one never.
     assert found == "".join(sorted([source('{"imports":{}}'), source(config_script)]))
     assert app_module.inline_script_hashes(None) == ""
-    assert "script-src 'self'" in SECURITY_HEADERS["Content-Security-Policy"]
+    assert "script-src 'self';" in app_module.content_security_policy(None, ())
+
+
+def test_a_rebuild_while_serving_changes_the_allowed_scripts(tmp_path: Path) -> None:
+    # A policy kept from the build at start blocked a rebuilt page's inline scripts,
+    # and the live page never started.
+    page = tmp_path / "index.html"
+    page.write_text("<script>window.build = 1</script>", encoding="utf-8")
+    first = app_module.content_security_policy(
+        tmp_path, app_module.build_pages(tmp_path)
+    )
+
+    page.write_text("<script>window.build = 2</script>", encoding="utf-8")
+    later = page.stat().st_mtime_ns + 1_000_000
+    os.utime(page, ns=(later, later))
+    second = app_module.content_security_policy(
+        tmp_path, app_module.build_pages(tmp_path)
+    )
+
+    assert first != second
+    assert app_module.inline_script_hashes(tmp_path) in second
+    assert app_module.build_pages(None) == ()
 
 
 def test_the_web_app_links_only_to_the_sources_hosts() -> None:

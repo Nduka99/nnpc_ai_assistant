@@ -22,6 +22,7 @@ answer's own conversation; feedback is kept for history and never served.
 
 import base64
 import contextvars
+import functools
 import hashlib
 import logging
 import queue
@@ -52,7 +53,8 @@ app = FastAPI(title="PetroKnowledge", docs_url=None, redoc_url=None, openapi_url
 telemetry.instrument(app)
 logger = logging.getLogger(__name__)
 # The web app's build. Without one no directory is served (below): Starlette
-# fails every request to a directory that does not exist. A new build needs a restart.
+# fails every request to a directory that does not exist. A build made while serving
+# is served as it is; only a build that did not exist at start needs a restart.
 BUILT = config.WEB_DIST if config.WEB_DIST.is_dir() else None
 INLINE_SCRIPT = re.compile(r"<script(?![^>]*\ssrc=)[^>]*>(.*?)</script>", re.DOTALL)
 
@@ -71,12 +73,38 @@ def inline_script_hashes(folder: Path | None) -> str:
     return "".join(sorted(found))
 
 
-# Sent with every response (OWASP Secure Headers Project): the page runs only its own
-# scripts and styles, cannot be framed, and sends no referrer to the sources it links.
+def build_pages(folder: Path | None) -> tuple[tuple[str, int], ...]:
+    """Each built page's name and modification time, so a rebuild while serving
+    changes the policy read from them."""
+    if folder is None:
+        return ()
+    return tuple(sorted((page.name, page.stat().st_mtime_ns)
+                        for page in folder.glob("*.html")))  # fmt: skip
+
+
+@functools.lru_cache(maxsize=4)
+def content_security_policy(
+    folder: Path | None, pages: tuple[tuple[str, int], ...]
+) -> str:
+    """The page runs only its own scripts and styles and the build's inline scripts.
+    Read again whenever `pages` (`build_pages`) changes: a policy kept from an older
+    build blocks the new build's inline scripts, and the page never starts."""
+    return (
+        "default-src 'self'; "
+        f"script-src 'self'{inline_script_hashes(folder)}; object-src 'none'; "
+        "base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+    )
+
+
+def security_headers() -> dict[str, str]:
+    """The headers every response carries, with the policy of the build served now."""
+    policy = content_security_policy(BUILT, build_pages(BUILT))
+    return {"Content-Security-Policy": policy, **SECURITY_HEADERS}
+
+
+# Sent with every response (OWASP Secure Headers Project), beside the content security
+# policy: the page cannot be framed and sends no referrer to the sources it links.
 SECURITY_HEADERS = {
-    "Content-Security-Policy": "default-src 'self'; "
-    f"script-src 'self'{inline_script_hashes(BUILT)}; object-src 'none'; "
-    "base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Cross-Origin-Opener-Policy": "same-origin",
@@ -213,7 +241,7 @@ class Readiness(TypedDict):
 
 
 class SecurityHeaders:
-    """Adds SECURITY_HEADERS to every HTTP response. A plain ASGI middleware, so the
+    """Adds `security_headers()` to every HTTP response. A plain ASGI middleware, so the
     answer stream passes through unbuffered and keeps its trace context."""
 
     def __init__(self, inner: ASGIApp) -> None:
@@ -223,7 +251,7 @@ class SecurityHeaders:
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
-                for name, value in SECURITY_HEADERS.items():
+                for name, value in security_headers().items():
                     headers[name] = value
             await send(message)
 

@@ -244,8 +244,9 @@ uv run --env-file .env petroknowledge ask "Who is NNPC's Group Chief Executive O
 
 The answer is a list of short claims, each backed by a quote checked word for word
 against a quotable source. Each source is printed with its link and dates. A claim
-whose quote, number, amount or regulation is not in its source is removed, never
-repaired. When the checks leave a part of the question without a claim, the model
+whose quote, number, amount or regulation is not in its source, or that states a
+per-unit price (including when the unit is omitted from a truncated quote), is removed,
+never repaired. When the checks leave a part of the question without a claim, the model
 is asked once more with the reasons, and its new claims are checked the same way. The
 reader then sees which parts of the question were not answered.
 

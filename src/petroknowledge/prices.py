@@ -18,7 +18,7 @@ AMOUNT = r"[0-9][0-9,]*(?:\.[0-9]+)?"
 # "N617 a litre". "₦2 billion per year" or "$500,000 a day" is a total over a period.
 PERIOD = r"(?:second|minute|hour|day|week|month|quarter|year|annum)s?\b"
 PER_UNIT_PRICE = re.compile(
-    rf"{CURRENCY}\s?{AMOUNT}(?:\s?[a-z]+)?\s?(?:per\s+|a\s+|/\s?)(?!{PERIOD})[a-z]",
+    rf"{CURRENCY}\s?(?P<amount>{AMOUNT})(?:\s?[a-z]+)?\s?(?:per\s+|a\s+|/\s?)(?!{PERIOD})[a-z]",
     re.IGNORECASE,
 )
 
@@ -26,3 +26,12 @@ PER_UNIT_PRICE = re.compile(
 def states_price(text: str) -> bool:
     """Whether the text states a currency amount per unit (a price)."""
     return PER_UNIT_PRICE.search(text) is not None
+
+
+def price_amounts_overlapping(text: str, start: int, end: int) -> set[str]:
+    """Normalised amounts of per-unit prices in `text` overlapping `[start, end)`."""
+    return {
+        match["amount"].replace(",", "")
+        for match in PER_UNIT_PRICE.finditer(text)
+        if match.start() < end and start < match.end()
+    }

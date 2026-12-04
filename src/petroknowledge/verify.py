@@ -23,7 +23,8 @@ A claim is shown only if every check passes:
 5. every regulation, licence, approval or compliance term the claim uses, and every
    named regulation ("Upstream Petroleum Measurement Regulations"), is in its quotes
    or in the title or heading of the cited source, which may be that regulation;
-6. it states no per-unit price, whatever it quotes (`prices`).
+6. it states no per-unit price, whatever it quotes (`prices`), including when the
+   unit is omitted from both the claim and a truncated quote.
 
 These are evidence checks: none of them tries to judge what a sentence means, so
 they apply equally to any wording. A failing claim is removed whole and recorded
@@ -222,6 +223,17 @@ def unit_pattern(units: Sequence[re.Match[str]], index: int) -> str:
     return f"(?:{re.escape(text)}{cell})?"
 
 
+def find_span(quote: str, text: str) -> tuple[int, int] | None:
+    """Character span `(start, end)` of `quote` in `text`, or None if absent."""
+    if not quote.split():
+        return None
+    text_folded, where = folded(text)
+    match = re.search(quote_pattern(quote), text_folded, re.IGNORECASE)
+    if match is None:
+        return None
+    return where[match.start()], where[match.end() - 1] + 1
+
+
 def find_quote(quote: str, text: str) -> str | None:
     """The passage's own wording of `quote`, or None if the passage does not contain it.
 
@@ -233,13 +245,8 @@ def find_quote(quote: str, text: str) -> str | None:
     between words and at the quote's end, never between digits. The quote
     must start and end at word edges, so "3 to 6" cannot match "3 to 60 mm".
     """
-    if not quote.split():
-        return None
-    text_folded, where = folded(text)
-    match = re.search(quote_pattern(quote), text_folded, re.IGNORECASE)
-    if match is None:
-        return None
-    return text[where[match.start()] : where[match.end() - 1] + 1]
+    span = find_span(quote, text)
+    return None if span is None else text[span[0] : span[1]]
 
 
 def encoded(url: str) -> str:
@@ -473,16 +480,16 @@ def changed_amounts(claim: str, quoted: str, headers: str) -> list[str]:
 
 def locate(
     quote: str, cited: Passage, sources: Mapping[str, Passage]
-) -> tuple[Passage, str] | None:
-    """The passage a quote is in and its wording there: the cited passage, else the
+) -> tuple[Passage, int, int] | None:
+    """The passage a quote is in and its span there: the cited passage, else the
     first other supplied passage holding it word for word (a wrong source id). Only
     passages that may be quoted count."""
     for passage in (cited, *sources.values()):
         if not passage.quotable:
             continue
-        wording = find_quote(quote, passage.text)
-        if wording is not None:
-            return passage, wording
+        span = find_span(quote, passage.text)
+        if span is not None:
+            return passage, span[0], span[1]
     return None
 
 
@@ -524,6 +531,7 @@ def check_claim(draft: DraftClaim, sources: Mapping[str, Passage]) -> Claim | Re
     evidence = []
     cited = []
     captions: set[str] = set()
+    quoted_prices: set[str] = set()
     for item in draft.evidence:
         passage = sources.get(item.source_id)
         if passage is None:
@@ -537,7 +545,9 @@ def check_claim(draft: DraftClaim, sources: Mapping[str, Passage]) -> Claim | Re
             return Rejection(
                 draft.text, f"quote not in {item.source_id}: {item.quote!r}"
             )
-        passage, quote = found
+        passage, start, end = found
+        quote = passage.text[start:end]
+        quoted_prices |= prices.price_amounts_overlapping(passage.text, start, end)
         cited.append(passage)
         captions |= caption_numbers(quote, passage)
         evidence.append(
@@ -552,6 +562,9 @@ def check_claim(draft: DraftClaim, sources: Mapping[str, Passage]) -> Claim | Re
                 published=passage.published,
             )
         )
+    claim_amounts = {item["number"] for item in measures(text)}
+    if quoted_prices & claim_amounts:
+        return Rejection(draft.text, "states a per-unit price")
     quoted = " ".join(item.quote for item in evidence)
     unquoted_numbers = (
         numbers(text) - numbers(quoted) - source_numbers(text, cited) - captions

@@ -1,5 +1,7 @@
 """Claim verification policy. Every passage here is invented."""
 
+import pytest
+
 from petroknowledge import prices, units
 from petroknowledge.records import Claim, DraftClaim, DraftEvidence, Passage, Rejection
 from petroknowledge.verify import (
@@ -431,6 +433,50 @@ def test_a_per_unit_price_is_never_stated_but_a_total_is() -> None:
                          {"S1": pump})  # fmt: skip
 
     assert reason(result) == "states a per-unit price"
+
+
+def test_truncating_the_unit_off_a_quoted_per_unit_price_is_still_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    report = passage(
+        "The 2024 projected budget benchmark price is $77.96 per barrel. "
+        "Annual revenue reached ₦5.4 trillion and pump prices hit ₦1,200 per litre."
+    )
+    sources = {"S1": report}
+
+    truncated = claim(
+        "The 2024 projected budget benchmark price is $77.96.",
+        ("S1", "projected budget benchmark price is $77.96"),
+    )
+    comma_truncated = claim(
+        "Pump prices reached ₦1,200.",
+        ("S1", "pump prices hit ₦1,200"),
+    )
+    full_quote_short_claim = claim(
+        "The benchmark was $77.96.",
+        ("S1", "benchmark price is $77.96 per barrel"),
+    )
+    unrelated_revenue = claim(
+        "Annual revenue reached ₦5.4 trillion.",
+        ("S1", "Annual revenue reached ₦5.4 trillion"),
+    )
+    whole_passage_non_price = claim(
+        "Annual revenue reached ₦5.4 trillion.",
+        ("S1", report.text),
+    )
+
+    assert reason(check_claim(truncated, sources)) == "states a per-unit price"
+    assert reason(check_claim(comma_truncated, sources)) == "states a per-unit price"
+    assert reason(check_claim(full_quote_short_claim, sources)) == (
+        "states a per-unit price"
+    )
+    assert isinstance(check_claim(unrelated_revenue, sources), Claim)
+    assert isinstance(check_claim(whole_passage_non_price, sources), Claim)
+
+    # Positive control: disabling the source-overlap check lets the truncated
+    # price bypass verification, proving this guard is what catches it.
+    monkeypatch.setattr(prices, "price_amounts_overlapping", lambda *_: set())
+    assert isinstance(check_claim(truncated, sources), Claim)
 
 
 def test_verify_keeps_valid_claims_and_records_each_removal() -> None:
