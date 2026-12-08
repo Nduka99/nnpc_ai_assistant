@@ -1,9 +1,10 @@
 <#
 Starts PetroKnowledge for a demo and keeps it up: Postgres in WSL, the four
-model servers, the web app and the quick tunnel. Every minute it checks each one and
-starts whatever is down, so a crash or a reboot of one part does not end the demo.
-The tunnel's current link is written to data/link.txt (a quick tunnel gets a new link
-each time it starts).
+model servers, the web app and the Cloudflare tunnel. Every minute it checks each one
+and starts whatever is down, so a crash or a reboot of one part does not end the demo.
+When a locally managed tunnel config exists (default: ~/.cloudflared/petroknowledge/config.yml),
+it runs that named tunnel so the link stays fixed across restarts; otherwise it falls back
+to a temporary quick tunnel. The current link is written to data/link.txt.
 
 Only this repository's own cloudflared (tools/cloudflared) is started or checked; any
 other cloudflared on the machine is left alone.
@@ -11,7 +12,10 @@ other cloudflared on the machine is left alone.
 Run from the repository root:  powershell -ExecutionPolicy Bypass -File scripts/start-demo.ps1
 Add -Once to start what is down and exit.
 #>
-param([switch]$Once)
+param(
+    [switch]$Once,
+    [string]$TunnelConfig = (Join-Path $env:USERPROFILE ".cloudflared\petroknowledge\config.yml")
+)
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
@@ -74,6 +78,14 @@ function Start-Models {
         $log = Join-Path $Logs "$($model.Name).log"
         Start-Process -WindowStyle Hidden -FilePath $Server -ArgumentList $model.Args `
             -RedirectStandardError $log -RedirectStandardOutput "$log.out"
+        # Wait for the generator to allocate GPU VRAM before the judge starts,
+        # so the judge cleanly takes only the remaining GPU memory.
+        if ($model.Name -eq "generator") {
+            for ($i = 0; $i -lt 45; $i++) {
+                if (Test-Url "http://127.0.0.1:$($model.Port)/health") { break }
+                Start-Sleep -Seconds 1
+            }
+        }
     }
 }
 
@@ -90,8 +102,22 @@ function Start-Tunnel {
     $ours = Get-Process cloudflared -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -eq $Tunnel }
     if ($ours) { return }
-    Write-Event "tunnel down: starting a quick tunnel"
     $log = Join-Path $Logs "tunnel.log"
+    if ($TunnelConfig -and (Test-Path $TunnelConfig)) {
+        Write-Event "tunnel down: starting named tunnel ($TunnelConfig)"
+        Start-Process -WindowStyle Hidden -FilePath $Tunnel `
+            -ArgumentList "tunnel --no-autoupdate --config `"$TunnelConfig`" run" `
+            -RedirectStandardError $log -RedirectStandardOutput "$log.out"
+        $hostMatch = Select-String -Path $TunnelConfig -Pattern "^\s*-\s*hostname:\s*([^\s#]+)" -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($hostMatch) {
+            $link = "https://$($hostMatch.Matches[0].Groups[1].Value)"
+            Set-Content -Path (Join-Path $Root "data\link.txt") -Value $link -Encoding UTF8
+            Write-Event "link: $link"
+        }
+        return
+    }
+    Write-Event "tunnel down: starting a quick tunnel"
     Start-Process -WindowStyle Hidden -FilePath $Tunnel `
         -ArgumentList "tunnel --no-autoupdate --url http://127.0.0.1:8091" `
         -RedirectStandardError $log -RedirectStandardOutput "$log.out"

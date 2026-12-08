@@ -724,3 +724,12 @@ def test_feedback_with_the_database_down_is_a_fixed_503(
 
     assert (response.status_code, response.json()) == (503, {"detail": UNAVAILABLE})
     assert caplog.messages == ["feedback failed: database at 127.0.0.1:5433 refused"]
+
+
+def test_robots_txt_blocks_search_crawlers_and_carries_noindex_header() -> None:
+    response = client.get("/robots.txt")
+
+    assert response.status_code == 200
+    assert response.text == "User-agent: *\nDisallow: /\n"
+    assert response.headers["x-robots-tag"] == "noindex, nofollow"
+    assert "/robots.txt" not in app.openapi()["paths"]

@@ -103,11 +103,13 @@ def security_headers() -> dict[str, str]:
 
 
 # Sent with every response (OWASP Secure Headers Project), beside the content security
-# policy: the page cannot be framed and sends no referrer to the sources it links.
+# policy: the page cannot be framed, sends no referrer to the sources it links, and asks
+# search engines not to index live demonstration pages.
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Cross-Origin-Opener-Policy": "same-origin",
+    "X-Robots-Tag": "noindex, nofollow",
 }
 UNAVAILABLE = "The assistant can't answer right now. Try again in a moment."
 ENDED = "This conversation has ended. Please start a new conversation."
@@ -408,6 +410,12 @@ def give_feedback(answer_id: int, feedback: FeedbackRequest) -> Response:
     if not kept:
         raise HTTPException(status_code=404, detail=NOT_FOUND)
     return Response(status_code=204)
+
+
+@app.get("/robots.txt", include_in_schema=False)
+def robots_txt() -> Response:
+    """Keep search crawlers out of live demonstration instances."""
+    return Response("User-agent: *\nDisallow: /\n", media_type="text/plain")
 
 
 @app.get("/healthz")
