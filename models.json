@@ -115,5 +115,32 @@
   "sha256": "81d4c5931c42f34789267445139dbdb196073760b99e11fbc7067fa2d2d7d629",
   "licence": "NVIDIA Open Model License",
   "use": "grounding judge"
+ },
+ {
+  "file": "qwen4-35b-a3b/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf",
+  "source": "unsloth/Qwen4-35B-A3B-GGUF",
+  "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+  "bytes": 29186981984,
+  "sha256": "51a62faf719e54096d462a20aa7cb8061213bc5a875c6ba59697461ad3cf52f4",
+  "licence": "Apache-2.0",
+  "use": "generator, judge and vision candidate (shard 1 of 2)"
+ },
+ {
+  "file": "qwen4-35b-a3b/Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf",
+  "source": "unsloth/Qwen4-35B-A3B-GGUF",
+  "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+  "bytes": 21760487616,
+  "sha256": "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e",
+  "licence": "Apache-2.0",
+  "use": "generator, judge and vision candidate (shard 2 of 2, engram)"
+ },
+ {
+  "file": "qwen4-35b-a3b/mmproj-BF16.gguf",
+  "source": "unsloth/Qwen4-35B-A3B-GGUF",
+  "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+  "bytes": 902822144,
+  "sha256": "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e",
+  "licence": "Apache-2.0",
+  "use": "vision projector for qwen4-35b-a3b"
  }
 ]

@@ -27,8 +27,10 @@ import base64
 import hashlib
 import io
 import json
+import os
 import re
 import time
+from collections import Counter
 from collections.abc import Callable
 from functools import cache
 from pathlib import Path
@@ -44,9 +46,22 @@ if TYPE_CHECKING:
     from PIL.Image import Image
 
 PROMPT = "Text Recognition:"  # GLM-OCR's prompt for the text in an image
+# Instruction-following vision prompt matching the body-text scope: body prose,
+# headings, tables and typeset exhibits verbatim, omitting running furniture.
+BODY_PROMPT = (
+    "Transcribe all body text, headings, tables and typeset exhibit text on this "
+    "scanned page verbatim in Markdown. Preserve every number, unit and currency "
+    "symbol exactly as printed. Omit running page headers, running footers, "
+    "standalone page numbers, and decorative photographs, logos or signatures. "
+    "Output only the transcribed Markdown with no commentary."
+)
 # Painted out as the SDK leaves them out: running furniture, and pictures, which
 # are read for their words by the picture reader, not as page text.
 MASKED = ("page_header", "page_footer", "picture")
+# Furniture-only mask for multimodal models that read typeset exhibits cleanly
+# without looping on figures.
+FURNITURE_MASKED = ("page_header", "page_footer")
+PAGE_NUMBER = re.compile(r"^(?:page\s+)?\d+(?:\s*(?:of|/)\s*\d+)?$", re.IGNORECASE)
 MAX_TOKENS = 8192  # GLM-OCR's published limit
 TIMEOUT_SECONDS = 600.0
 DPI = 200  # GLM-OCR's setting for PDF pages
@@ -94,13 +109,19 @@ def masked(image: Image, boxes: list[regions.Box], scale: float) -> Image:
     return painted
 
 
-def read_page(path: Path, number: int, url: str) -> str | None:
-    """The model's reading of the page with its furniture and pictures painted out,
+def read_page(
+    path: Path,
+    number: int,
+    url: str,
+    prompt: str = PROMPT,
+    masked_labels: tuple[str, ...] = MASKED,
+) -> str | None:
+    """The model's reading of the page with the selected layout regions painted out,
     or None when it did not finish its answer."""
     found = regions.find(page_image(path, number, LAYOUT_DPI), *layout())
-    hidden = [region.box for region in found if region.label in MASKED]
+    hidden = [region.box for region in found if region.label in masked_labels]
     image = masked(page_image(path, number), hidden, DPI / LAYOUT_DPI)
-    return ask(image, url, PROMPT)
+    return ask(image, url, prompt)
 
 
 def ask(image: Image, url: str, prompt: str) -> str | None:
@@ -114,11 +135,13 @@ def ask(image: Image, url: str, prompt: str) -> str | None:
         {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{data}"}},
         {"type": "text", "text": prompt},
     ]
-    body = {
+    body: dict[str, Any] = {
         "messages": [{"role": "user", "content": content}],
         "max_tokens": MAX_TOKENS,
         **SAMPLING,
     }
+    if os.environ.get("PETROKNOWLEDGE_REASONING_EFFORT", "").strip():
+        body["chat_template_kwargs"] = llm._template_kwargs()
     try:
         response = llm.CLIENT.post(
             f"{url}/v1/chat/completions",
@@ -284,7 +307,66 @@ def transcript_elements(transcript: dict[str, Any]) -> list[Element]:
     return found
 
 
-def fingerprint(url: str) -> dict[str, Any]:
+def _normalised_edge(line: str) -> str:
+    return " ".join(line.lstrip("#").split()).casefold()
+
+
+def strip_running_furniture(
+    pages: dict[str, str], min_repeats: int = 3
+) -> dict[str, str]:
+    """Remove top and bottom lines that repeat across `min_repeats` or more pages of
+    one document, and standalone page numbers at the very top or bottom edge."""
+    top_counts: Counter[str] = Counter()
+    bottom_counts: Counter[str] = Counter()
+    non_empty = {
+        key: [line for line in text.splitlines() if line.strip()]
+        for key, text in pages.items()
+    }
+    for lines in non_empty.values():
+        top_counts.update({_normalised_edge(line) for line in lines[:4]})
+        bottom_counts.update({_normalised_edge(line) for line in lines[-3:]})
+    top_repeat = {line for line, count in top_counts.items() if count >= min_repeats}
+    bottom_repeat = {
+        line for line, count in bottom_counts.items() if count >= min_repeats
+    }
+    cleaned: dict[str, str] = {}
+    for key, text in pages.items():
+        lines = text.splitlines()
+        start = 0
+        seen_top = 0
+        while start < len(lines) and seen_top < 4:
+            stripped = lines[start].strip()
+            if not stripped:
+                start += 1
+                continue
+            norm = _normalised_edge(stripped)
+            if norm in top_repeat or PAGE_NUMBER.fullmatch(norm):
+                start += 1
+                seen_top += 1
+            else:
+                break
+        end = len(lines)
+        seen_bottom = 0
+        while end > start and seen_bottom < 3:
+            stripped = lines[end - 1].strip()
+            if not stripped:
+                end -= 1
+                continue
+            norm = _normalised_edge(stripped)
+            if norm in bottom_repeat or PAGE_NUMBER.fullmatch(norm):
+                end -= 1
+                seen_bottom += 1
+            else:
+                break
+        cleaned[key] = "\n".join(lines[start:end]).strip()
+    return cleaned
+
+
+def fingerprint(
+    url: str,
+    prompt: str = PROMPT,
+    masked_labels: tuple[str, ...] = MASKED,
+) -> dict[str, Any]:
     """What an answer depends on: the model the server has loaded, the layout model
     and the code that finds regions, what is painted out, the prompt, the token
     limit, the sampling settings and the resolutions. The Markdown conversion is not
@@ -297,8 +379,8 @@ def fingerprint(url: str) -> dict[str, Any]:
         "vision_model": model,
         "layout_model": f"{regions.MODEL}@{regions.REVISION}",
         "regions_sha256": hashlib.sha256(code).hexdigest(),
-        "masked": list(MASKED),
-        "prompt": PROMPT,
+        "masked": list(masked_labels),
+        "prompt": prompt,
         "max_tokens": MAX_TOKENS,
         "sampling": SAMPLING,
         "dpi": DPI,

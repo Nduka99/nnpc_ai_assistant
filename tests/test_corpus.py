@@ -313,3 +313,45 @@ def test_a_units_page_s_list_is_one_compiled_passage(
     assert (row["kind"], row["channel"], row["quotable"]) == ("page", "company", True)
     (files / ("a" * 64)).write_text("<p>Gas</p>", encoding="utf-8")
     assert corpus.compiled_rows("acme", OWN) == []  # no list on the page
+
+
+def test_only_allow_listed_vision_models_become_quotable_for_pictures_and_scans() -> (
+    None
+):
+    places: list[dict[str, Any]] = [
+        {"id": "p_good", "source": PDF_URL, "page": 2, "alt": "", "section": []},
+        {"id": "p_old", "source": PDF_URL, "page": 2, "alt": "", "section": []},
+    ]
+    read = {"p_good": "Output reached 1.6 mbpd", "p_old": "Output reached 1.6 mbpd"}
+    models = {"p_good": "Qwen4-35B-A3B", "p_old": "GLM-OCR-f16.gguf"}
+    allowed = {"Qwen4-35B-A3B"}
+
+    pic_rows = corpus.picture_rows(
+        places, read, ROWS, DOCUMENTS, ocr_models=models, allowed_ocr_models=allowed
+    )
+
+    by_image = {r["image"]: r for r in pic_rows}
+    assert by_image["p_good"]["text"] == "Output reached 1.6 mbpd"
+    assert by_image["p_old"]["text"] == ""
+    assert "Output reached 1.6 mbpd" in by_image["p_old"]["context"]
+
+    scan_good = {
+        "fingerprint": {"vision_model": "Qwen4-35B-A3B"},
+        "pages": {"1": {"answer": "Verified clause 4.1"}},
+    }
+    scan_old = {
+        "fingerprint": {"vision_model": "GLM-OCR-f16.gguf"},
+        "pages": {"1": {"answer": "Unverified clause 4.1"}},
+    }
+    assert (
+        corpus.transcript_rows(scan_good, PDF_URL, OWN, allowed_scan_models=allowed)[0][
+            "quotable"
+        ]
+        is True
+    )
+    assert (
+        corpus.transcript_rows(scan_old, PDF_URL, OWN, allowed_scan_models=allowed)[0][
+            "quotable"
+        ]
+        is False
+    )

@@ -3,6 +3,7 @@
 import base64
 import json
 import math
+import os
 from collections.abc import Sequence
 from typing import Any
 
@@ -156,10 +157,20 @@ def chat_payload(
         },
         # Reasoning is discarded, so it is switched off at the chat template:
         # a reasoning budget alone does not stop Qwen3.x from thinking. gpt-oss
-        # cannot switch it off and reads only `reasoning_effort` (default medium);
-        # no other template reads that name.
-        "chat_template_kwargs": {"enable_thinking": False, "reasoning_effort": "low"},
+        # cannot switch it off and reads only `reasoning_effort` (default medium).
+        # Qwen4 rejects enable_thinking=false paired with reasoning_effort=low, so
+        # PETROKNOWLEDGE_REASONING_EFFORT overrides the template kwargs cleanly.
+        "chat_template_kwargs": _template_kwargs(),
     }
+
+
+def _template_kwargs() -> dict[str, Any]:
+    mode = os.environ.get("PETROKNOWLEDGE_REASONING_EFFORT", "").strip().lower()
+    if mode == "off":
+        return {"enable_thinking": False}
+    if mode in ("low", "medium", "high"):
+        return {"reasoning_effort": mode}
+    return {"enable_thinking": False, "reasoning_effort": "low"}
 
 
 def chat(system: str, user: str, schema: dict[str, Any]) -> object:

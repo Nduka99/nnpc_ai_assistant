@@ -332,3 +332,46 @@ def test_the_command_line_transcribes_and_prints_the_report(
     assert cli.main(["transcribe", "--vlm", "http://up", "--pages", str(listed),
                      "--out", str(out)]) == 0  # fmt: skip
     assert calls[-1] == ("http://up", config.READINGS, out, {("ab", 3)})
+
+
+def test_reasoning_effort_override_is_forwarded_to_vision_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: dict[str, Any] = {}
+
+    def post(url: str, **kwargs: Any) -> httpx.Response:
+        sent.update(kwargs["json"])
+        reply = httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]},
+        )
+        reply.request = httpx.Request("POST", url)
+        return reply
+
+    monkeypatch.setattr(llm.CLIENT, "post", post)
+    monkeypatch.setattr(llm, "auth", lambda: {})
+    monkeypatch.setenv("PETROKNOWLEDGE_REASONING_EFFORT", "off")
+
+    assert transcribe.ask(Image.new("RGB", (4, 4), "white"), "http://vlm", "p") == "ok"
+    assert sent["chat_template_kwargs"] == {"enable_thinking": False}
+
+
+def test_running_furniture_strips_repeated_headers_and_page_numbers_only() -> None:
+    hdr = "Acme Limited\nAnnual Report 2022"
+    ftr = "Confidential Footer"
+    pages = {
+        "1": f"\n{hdr}\n\nBody paragraph one.\n\nPage 1 of 3\n",
+        "2": f"{hdr}\nBody paragraph two.\n{ftr}\nPage 2 of 3",
+        "3": f"{hdr}\nBody paragraph three.\n{ftr}\n94",
+        "4": f"{hdr}\nBody paragraph four.\n{ftr}\n\n",
+    }
+
+    cleaned = transcribe.strip_running_furniture(pages, min_repeats=3)
+
+    assert cleaned["1"] == "Body paragraph one."
+    assert cleaned["2"] == "Body paragraph two."
+    assert cleaned["3"] == "Body paragraph three."
+    assert cleaned["4"] == "Body paragraph four."
+    assert transcribe.strip_running_furniture({"1": "Only line"}, min_repeats=3) == {
+        "1": "Only line"
+    }

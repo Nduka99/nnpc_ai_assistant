@@ -57,6 +57,19 @@ def test_pictures_follow_the_user_s_text_as_png_addresses() -> None:
     ]
 
 
+def test_reasoning_effort_override_avoids_conflicting_template_kwargs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PETROKNOWLEDGE_REASONING_EFFORT", "off")
+    assert llm.chat_payload("s", "u", SCHEMA)["chat_template_kwargs"] == {
+        "enable_thinking": False
+    }
+    monkeypatch.setenv("PETROKNOWLEDGE_REASONING_EFFORT", "low")
+    assert llm.chat_payload("s", "u", SCHEMA)["chat_template_kwargs"] == {
+        "reasoning_effort": "low"
+    }
+
+
 @pytest.mark.parametrize("content", ['{"claims": [{"evid', '{"claims": []}'])
 def test_a_cut_off_reply_is_a_clear_error_even_if_it_is_valid_json(
     monkeypatch: pytest.MonkeyPatch, content: str

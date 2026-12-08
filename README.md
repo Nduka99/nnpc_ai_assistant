@@ -147,9 +147,18 @@ and licence agreements scanned as pictures. `transcribe` draws each flagged page
 - The answers become the same elements PDF tables give. A short line directly above
   a table is its caption. Changing this conversion needs no new model run.
 - Unlike a table read again, whose cells must be spelt from the PDF's own words, a
-  transcription keeps the model's text: the page has none to check it against. No
-  transcription passed its accuracy gate, so transcripts help search find a scanned
-  page but are never quoted; an answer points to the page instead.
+  transcription keeps the model's text: the page has none to check it against. With
+  GLM-OCR, no scan or picture reading passed its accuracy gate. In follow-up vision
+  testing with Qwen4-35B-A3B (multimodal projector, reasoning off), picture-text
+  reading passed its gate (97.8% recall, 98.5% precision across 49 images), and
+  scanned-page transcription with furniture-only masking and document-level repeated
+  running-header removal (`transcribe.strip_running_furniture`) passed all four scan
+  bars on an unseen 13-page scan set with zero repetition loops (99.9% word recall,
+  99.4% word precision, 99.7% number recall, 99.2% number precision) and reached
+  99.9% word recall / 99.6% number recall on a third 10-page set. Because an earlier
+  12-page set still showed map-table and LaTeX-table edge cases, transcripts stay
+  search-only by default; `corpus.py` enables quoting picture or scan readings only
+  when their saved fingerprint matches an explicitly allow-listed vision model.
 
 **Spreadsheets** (.xlsx with openpyxl, .xls with xlrd) are read into the same
 elements PDF tables give: a whole table, its header, and one element per row with
@@ -223,9 +232,11 @@ uv run --env-file .env petroknowledge index nnpc --read-roles  # read new role s
 
 Every passage keeps its source, kind and search channel (the company's own content,
 guidance such as regulators and Wikipedia, or pictures), and whether it may be quoted.
-Scanned pages' transcripts and the text read in pictures are searched but never
-quoted: neither reading passed its gate. A passage already embedded by an earlier
-version keeps its vector, so a rebuild embeds only new text.
+By default, scanned pages' transcripts and the text read in pictures are searched but
+never quoted; `corpus.py` marks them quotable only when explicitly enabled for an
+allow-listed vision model fingerprint so legacy GLM-OCR readings remain search-only.
+A passage already embedded by an earlier version keeps its vector, so a rebuild embeds
+only new text.
 
 Each version also holds a small knowledge graph, built by code rather than by a model:
 - the business units the company's own units page lists, with its groups and their

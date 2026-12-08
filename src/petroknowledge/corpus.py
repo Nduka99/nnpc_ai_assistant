@@ -123,12 +123,22 @@ def document_rows(
 
 
 def transcript_rows(
-    transcript: dict[str, Any], url: str, own_hosts: list[str]
+    transcript: dict[str, Any],
+    url: str,
+    own_hosts: list[str],
+    allowed_scan_models: set[str] | None = None,
 ) -> list[Row]:
-    """A scanned document's transcribed pages as passages search can find and an
-    answer never quotes: no transcription passed its gate."""
+    """A scanned document's transcribed pages as passages. They stay search-only
+    unless `allowed_scan_models` names the transcript's fingerprinted vision model."""
     found = [asdict(element) for element in transcribe.transcript_elements(transcript)]
-    return document_rows(found, url, "scan", own_hosts) if found else []
+    if not found:
+        return []
+    rows = document_rows(found, url, "scan", own_hosts)
+    model = str(transcript.get("fingerprint", {}).get("vision_model", ""))
+    if allowed_scan_models and model in allowed_scan_models:
+        for row in rows:
+            row["quotable"] = True
+    return rows
 
 
 def new_words(text: str, known: str) -> float:
@@ -143,6 +153,8 @@ def picture_rows(
     read: dict[str, str],
     rows: list[Row],
     documents: list[dict[str, str]],
+    ocr_models: dict[str, str] | None = None,
+    allowed_ocr_models: set[str] | None = None,
 ) -> list[Row]:
     """One passage per picture shown in a source of the build (`documents`), filed
     under the place whose alt text says most about it (the first, on a tie).
@@ -150,9 +162,10 @@ def picture_rows(
     Its text, the only part quoted, is an alt text of DESCRIBED words or more: the
     publisher's own words. Its context is lines, searched but never quoted: the
     section path, any shorter alt text, then the text read in it (`read`, by id)
-    when at least NEW_WORDS of that is not already on its page (`rows`). So a
-    picture has words of its own exactly when its text is not empty or its context
-    has more than one line (`store.in_channel`)."""
+    when at least NEW_WORDS of that is not already on its page (`rows`). When
+    `allowed_ocr_models` names the picture reading's vision model, novel read text
+    enters `text` so verified picture text can be quoted while readings from other
+    models stay context-only."""
     titles = {document["url"]: document["title"] for document in documents}
     shown: dict[tuple[str, int | None], str] = {}
     published: dict[str, str] = {}
@@ -168,6 +181,7 @@ def picture_rows(
         ):
             chosen[place["id"]] = place
     found = []
+    models_by_id = ocr_models or {}
     for identity, place in chosen.items():
         alt = " ".join(place["alt"].split())
         described = len(alt.split()) >= DESCRIBED
@@ -176,12 +190,23 @@ def picture_rows(
             context.append(alt)
         text = "\n".join(images.ocr_lines(read.get(identity, "")))
         known = shown.get((place["source"], place["page"]), "")
-        if text and new_words(text, known) >= NEW_WORDS:
+        novel = bool(text and new_words(text, known) >= NEW_WORDS)
+        if novel:
             context.append(text)
+        quotable_ocr = bool(
+            novel
+            and allowed_ocr_models
+            and models_by_id.get(identity, "") in allowed_ocr_models
+        )
+        parts = [
+            part
+            for part in (alt if described else "", text if quotable_ocr else "")
+            if part
+        ]
         url = place["source"]
         found.append({
             "url": url, "title": titles[url], "heading": PICTURE,
-            "text": alt if described else "", "context": "\n".join(context),
+            "text": "\n".join(parts), "context": "\n".join(context),
             "page": place["page"], "kind": "picture", "channel": "picture",
             "quotable": True, "published": published.get(url, ""), "image": identity,
         })  # fmt: skip
