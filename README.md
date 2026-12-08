@@ -148,17 +148,24 @@ and licence agreements scanned as pictures. `transcribe` draws each flagged page
   a table is its caption. Changing this conversion needs no new model run.
 - Unlike a table read again, whose cells must be spelt from the PDF's own words, a
   transcription keeps the model's text: the page has none to check it against. With
-  GLM-OCR, no scan or picture reading passed its accuracy gate. In follow-up vision
-  testing with Qwen4-35B-A3B (multimodal projector, reasoning off), picture-text
-  reading passed its gate (97.8% recall, 98.5% precision across 49 images), and
-  scanned-page transcription with furniture-only masking and document-level repeated
-  running-header removal (`transcribe.strip_running_furniture`) passed all four scan
-  bars on an unseen 13-page scan set with zero repetition loops (99.9% word recall,
-  99.4% word precision, 99.7% number recall, 99.2% number precision) and reached
-  99.9% word recall / 99.6% number recall on a third 10-page set. Because an earlier
-  12-page set still showed map-table and LaTeX-table edge cases, transcripts stay
-  search-only by default; `corpus.py` enables quoting picture or scan readings only
-  when their saved fingerprint matches an explicitly allow-listed vision model.
+  `GLM-OCR`, no scan or picture reading passed its accuracy gate (`87.6%` recall /
+  `96.1%` precision on 49 pictures; `74.2%` number recall with `11` repetition loops
+  on scanned pages). In follow-up vision testing with `Qwen4-35B-A3B` (multimodal
+  projector, reasoning off), picture-text reading cleared its gate (`97.8%` recall,
+  `98.5%` precision across the same 49 images), and scanned-page transcription with
+  furniture-only masking and document-level repeated running-header removal
+  (`transcribe.strip_running_furniture`) passed all four scan bars on an unseen
+  13-page scan set with zero repetition loops (`99.9%` word recall, `99.4%` word
+  precision, `99.7%` number recall, `99.2%` number precision; raw unstripped control
+  failed at `97.6%` number precision) and reached `99.9%` word recall / `99.6%`
+  number recall on a third 10-page set. Because an earlier 12-page set still showed
+  map-table and LaTeX-table edge cases, transcripts stay search-only by default;
+  `corpus.py` enables quoting picture or scan readings only when their saved
+  fingerprint matches an explicitly allow-listed vision model. For interactive answer
+  generation and figure checking, `Gemma 4 26B-A4B` and `Nemotron 3 Nano` (`0.4s` a
+  claim) remain the default local servers; in cross-family figure auditing on 100
+  development claims, `Qwen4-35B-A3B` caught `5` of `7` (`71.4%`) planted wrong
+  figures (`2` of `19` valid figures removed) as a deeper offline auditor.
 
 **Spreadsheets** (.xlsx with openpyxl, .xls with xlrd) are read into the same
 elements PDF tables give: a whole table, its header, and one element per row with
